@@ -1,0 +1,112 @@
+import streamlit as st
+import pandas as pd
+from fpdf import FPDF
+
+st.set_page_config(page_title="Impresor de Etiquetas", layout="wide")
+
+st.title("🏷️ Generador de Etiquetas - 50x20mm")
+
+# --- 1. Inicialización de Estado ---
+if 'df_base' not in st.session_state:
+    st.session_state.df_base = None
+# Usamos un conjunto (set) para que la búsqueda de índices sea instantánea
+if 'seleccionados_indices' not in st.session_state:
+    st.session_state.seleccionados_indices = []
+
+# --- 2. Barra lateral ---
+with st.sidebar:
+    st.header("Configuración de Etiqueta")
+    width = st.number_input("Ancho (mm)", value=50)
+    height = st.number_input("Alto (mm)", value=20)
+    gap = st.number_input("Separación/Gap (mm)", value=3)
+    st.divider()
+    base_font_size = st.slider("Tamaño fuente (Paciente)", 8, 20, 12)
+
+# --- 3. Carga de archivo ---
+uploaded_file = st.file_uploader("Carga tu archivo Excel", type=["xlsx"])
+
+if uploaded_file:
+    if st.session_state.df_base is None:
+        df = pd.read_excel(uploaded_file)
+        df.columns = df.columns.str.lower().str.strip()
+        st.session_state.df_base = df
+        # Por defecto, seleccionamos todos al cargar
+        st.session_state.seleccionados_indices = list(range(len(df)))
+
+    # --- 4. Interfaz de Selección ---
+    col_btn1, col_btn2, col_info = st.columns([1, 1, 4])
+    
+    with col_btn1:
+        if st.button("✅ Seleccionar Todos"):
+            st.session_state.seleccionados_indices = list(range(len(st.session_state.df_base)))
+            st.rerun()
+            
+    with col_btn2:
+        if st.button("❌ Deseleccionar Todos"):
+            st.session_state.seleccionados_indices = []
+            st.rerun()
+
+    with col_info:
+        cant = len(st.session_state.seleccionados_indices)
+        st.subheader(f"Seleccionados: {cant}")
+
+    # FIX: Usamos "multi-row" con guion medio
+    # st.dataframe devuelve un objeto con la selección actual
+    evento_seleccion = st.dataframe(
+        st.session_state.df_base,
+        use_container_width=True,
+        hide_index=False,
+        on_select="rerun",
+        selection_mode="multi-row", # Antes decía multi_row (ERROR)
+        key="tabla_pacientes"
+    )
+
+    # Sincronizar selección de la tabla con el estado de la sesión
+    # rows contiene los índices de las filas marcadas
+    filas_marcadas = evento_seleccion.get("selection", {}).get("rows", [])
+    
+    # Solo actualizamos si el usuario interactuó con la tabla directamente
+    if filas_marcadas != st.session_state.seleccionados_indices:
+        # Si la tabla está vacía de selección pero nosotros teníamos algo, 
+        # significa que el usuario desmarcó manualmente
+        st.session_state.seleccionados_indices = filas_marcadas
+
+    # --- 5. Generación de PDF ---
+    st.divider()
+    
+    if len(st.session_state.seleccionados_indices) > 0:
+        if st.button("🚀 Generar PDF para Impresión", type="primary", use_container_width=True):
+            # Extraemos las filas basadas en los índices guardados
+            df_a_imprimir = st.session_state.df_base.iloc[st.session_state.seleccionados_indices]
+            
+            pdf = FPDF(unit="mm", format=[width, height + gap])
+            pdf.set_auto_page_break(auto=False, margin=0)
+
+            for _, row in df_a_imprimir.iterrows():
+                pdf.add_page()
+                # Paciente
+                pdf.set_font("Helvetica", "B", base_font_size)
+                paciente = str(row["paciente"]).upper()
+                pdf.set_y(1)
+                pdf.multi_cell(0, 5, paciente, align='C')
+                
+                # Artículo
+                pdf.set_font("Helvetica", "", base_font_size * 0.8)
+                articulo = str(row["articulo"])
+                pdf.set_y(pdf.get_y() + 1)
+                pdf.multi_cell(0, 4, articulo, align='C')
+
+            pdf_output = pdf.output(dest='S')
+            st.download_button(
+                label="📥 Descargar PDF de Etiquetas",
+                data=bytes(pdf_output),
+                file_name="etiquetas.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+    else:
+        st.info("💡 Por favor, selecciona al menos una fila en la tabla para habilitar la impresión.")
+else:
+    # Reset completo si se quita el archivo
+    st.session_state.df_base = None
+    st.session_state.seleccionados_indices = []
