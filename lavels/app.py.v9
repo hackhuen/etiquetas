@@ -1,0 +1,152 @@
+import streamlit as st
+import pandas as pd
+from fpdf import FPDF
+
+st.set_page_config(page_title="Impresor de Etiquetas Profesional", layout="wide")
+
+st.title("🏷️ Sistema de Impresión de Etiquetas Personalizado")
+
+# --- 1. Inicialización del Estado ---
+if 'df_original' not in st.session_state:
+    st.session_state.df_original = None
+if 'seleccionados' not in st.session_state:
+    st.session_state.seleccionados = set()
+
+# --- 2. Barra Lateral ---
+with st.sidebar:
+    st.header("⚙️ Configuración de Etiqueta")
+    width = st.number_input("Ancho del rollo (mm)", value=50)
+    height = st.number_input("Alto de etiqueta (mm)", value=20)
+    gap = st.number_input("Separación / Gap (mm)", value=3)
+    st.divider()
+    base_font_size = st.slider("Tamaño fuente (Paciente)", 8, 20, 12)
+
+# --- 3. Carga del Archivo Excel ---
+uploaded_file = st.file_uploader("📂 Carga tu archivo Excel", type=["xlsx"])
+
+if uploaded_file:
+    if st.session_state.df_original is None:
+        df = pd.read_excel(uploaded_file)
+        df.columns = df.columns.str.lower().str.strip()
+        
+        if "paciente" not in df.columns or "articulo" not in df.columns:
+            st.error("⚠️ El Excel debe contener las columnas 'paciente' y 'articulo'.")
+            st.stop()
+            
+        st.session_state.df_original = df
+        st.session_state.seleccionados = set(df.index)
+
+    df_trabajo = st.session_state.df_original.copy()
+
+    # --- 4. Filtros Dinámicos ---
+    st.markdown("### 🔍 Filtros de Búsqueda")
+    columnas_filtro = [col for col in df_trabajo.columns if col not in ["paciente", "articulo"]]
+    
+    filtros_activos = {}
+    if columnas_filtro:
+        cols_ui = st.columns(min(len(columnas_filtro), 4))
+        for idx, col in enumerate(columnas_filtro):
+            with cols_ui[idx % 4]:
+                opciones = ["Todos"] + sorted(df_trabajo[col].dropna().unique().astype(str).tolist())
+                seleccion = st.selectbox(f"Filtrar por {col.capitalize()}", opciones, key=f"filter_{col}")
+                if seleccion != "Todos":
+                    filtros_activos[col] = seleccion
+
+    # Aplicar Filtros
+    df_filtrado = df_trabajo.copy()
+    for col, val in filtros_activos.items():
+        df_filtrado = df_filtrado[df_filtrado[col].astype(str) == val]
+
+    st.divider()
+
+    # --- 5. Controles de Selección ---
+    st.markdown("### 🎛️ Controles de Selección")
+    
+    col_g1, col_g2, _ = st.columns([1.5, 1.5, 4])
+    with col_g1:
+        if st.button("📋 SELECCIONAR TODO EL EXCEL", use_container_width=True):
+            st.session_state.seleccionados = set(st.session_state.df_original.index)
+            st.rerun()
+    with col_g2:
+        if st.button("🗑️ DESLECCIONAR TODO EL EXCEL", use_container_width=True):
+            st.session_state.seleccionados = set()
+            st.rerun()
+
+    indices_visibles = set(df_filtrado.index)
+    if filtros_activos:
+        col_f1, col_f2, _ = st.columns([1.5, 1.5, 4])
+        with col_f1:
+            if st.button("✅ Seleccionar solo Filtrados", use_container_width=True):
+                st.session_state.seleccionados.update(indices_visibles)
+                st.rerun()
+        with col_f2:
+            if st.button("❌ Desmarcar solo Filtrados", use_container_width=True):
+                st.session_state.seleccionados.difference_update(indices_visibles)
+                st.rerun()
+
+    st.divider()
+
+    # --- 6. Tabla Maestra Segura ---
+    total_seleccionados = len(st.session_state.seleccionados)
+    st.markdown(f"#### 📊 Registros en pantalla: {len(df_filtrado)} | Total General a Imprimir: **{total_seleccionados}** etiquetas.")
+    
+    df_filtrado["imprimir"] = df_filtrado.index.isin(st.session_state.seleccionados)
+    cols = ["imprimir"] + [c for c in df_filtrado.columns if c != "imprimir"]
+    df_filtrado = df_filtrado[cols]
+
+    edited_df = st.data_editor(
+        df_filtrado,
+        hide_index=False,
+        column_config={"imprimir": st.column_config.CheckboxColumn("¿Imprimir?", default=False)},
+        disabled=[col for col in df_filtrado.columns if col != "imprimir"],
+        use_container_width=True,
+        key="tabla_maestra_segura"
+    )
+
+    # Actualizar la memoria de seleccionados
+    for indice_real, row in edited_df.iterrows():
+        if row["imprimir"]:
+            st.session_state.seleccionados.add(indice_real)
+        else:
+            st.session_state.seleccionados.discard(indice_real)
+
+    # --- 7. Motor del PDF con ORDEN EN PANTALLA ---
+    st.markdown("---")
+    if len(st.session_state.seleccionados) > 0:
+        if st.button("🖨️ Generar y Descargar PDF de Etiquetas", type="primary", use_container_width=True):
+            
+            # ¡AQUÍ ESTÁ EL TRUCO! 
+            # Leemos la tabla tal cual quedó en la pantalla (edited_df)
+            # y filtramos dejando solo las filas donde "imprimir" sea True.
+            # Como edited_df mantiene el orden visual actual, el PDF saldrá perfecto.
+            df_impresion = edited_df[edited_df["imprimir"] == True]
+            
+            pdf = FPDF(unit="mm", format=[width, height + gap])
+            pdf.set_auto_page_break(auto=False, margin=0)
+
+            for _, row in df_impresion.iterrows():
+                pdf.add_page()
+                pdf.set_font("Helvetica", "B", base_font_size)
+                paciente_txt = str(row["paciente"]).upper()
+                pdf.set_y(1) 
+                pdf.multi_cell(0, 5, paciente_txt, align='C')
+                
+                pdf.set_font("Helvetica", "", base_font_size * 0.8)
+                articulo_txt = str(row["articulo"])
+                pdf.set_y(pdf.get_y() + 1)
+                pdf.multi_cell(0, 4, articulo_txt, align='C')
+
+            pdf_bytes = pdf.output(dest='S')
+            st.download_button(
+                label="📥 HACER CLIC AQUÍ PARA DESCARGAR PDF",
+                data=bytes(pdf_bytes),
+                file_name="etiquetas_produccion.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+    else:
+        st.info("💡 Selecciona registros o utiliza los botones de control para habilitar la generación del PDF.")
+
+else:
+    st.session_state.df_original = None
+    st.session_state.seleccionados = set()

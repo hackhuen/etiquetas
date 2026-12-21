@@ -1,0 +1,100 @@
+import streamlit as st
+import pandas as pd
+from fpdf import FPDF
+
+st.set_page_config(page_title="Impresor de Etiquetas", layout="wide")
+
+st.title("🏷️ Generador de Etiquetas - 50x20mm")
+
+# --- Lógica de Selección Masiva ---
+if 'data' not in st.session_state:
+    st.session_state.data = None
+
+# --- 1. Configuración en la barra lateral ---
+with st.sidebar:
+    st.header("Configuración de Etiqueta")
+    width = st.number_input("Ancho (mm)", value=50)
+    height = st.number_input("Alto (mm)", value=20)
+    gap = st.number_input("Separación/Gap (mm)", value=3)
+    st.divider()
+    base_font_size = st.slider("Tamaño fuente (Paciente)", 8, 20, 12)
+    st.info(f"Tamaño total del paso: {height + gap} mm")
+
+# --- 2. Carga de datos ---
+uploaded_file = st.file_uploader("Carga tu archivo Excel", type=["xlsx"])
+
+if uploaded_file:
+    if st.session_state.data is None:
+        df = pd.read_excel(uploaded_file)
+        # Limpieza de nombres de columnas
+        df.columns = df.columns.str.lower().str.strip()
+        
+        if "imprimir" not in df.columns:
+            df.insert(0, "imprimir", True)
+        st.session_state.data = df
+
+    # Columnas según tu pedido
+    col_paciente = "paciente"
+    col_articulo = "articulo"
+
+    if col_paciente in st.session_state.data.columns and col_articulo in st.session_state.data.columns:
+        
+        # Botones de selección masiva
+        col_btn1, col_btn2, _ = st.columns([1, 1, 4])
+        with col_btn1:
+            if st.button("✅ Seleccionar Todos"):
+                st.session_state.data["imprimir"] = True
+                st.rerun()
+        with col_btn2:
+            if st.button("❌ Deseleccionar Todos"):
+                st.session_state.data["imprimir"] = False
+                st.rerun()
+
+        # Editor de datos
+        st.session_state.data = st.data_editor(
+            st.session_state.data,
+            hide_index=True,
+            column_config={"imprimir": st.column_config.CheckboxColumn("¿Imprimir?", default=True)},
+            use_container_width=True,
+            key="editor"
+        )
+
+        if st.button("🚀 Generar PDF para Impresión", type="primary"):
+            to_print = st.session_state.data[st.session_state.data["imprimir"] == True]
+            
+            if not to_print.empty:
+                # El alto del PDF debe ser el alto de la etiqueta + el gap para que la impresora avance correctamente
+                pdf = FPDF(unit="mm", format=[width, height + gap])
+                pdf.set_auto_page_break(auto=False, margin=0)
+
+                for _, row in to_print.iterrows():
+                    pdf.add_page()
+                    
+                    # --- PACIENTE (Arriba, Negrita, permite multilínea) ---
+                    pdf.set_font("Helvetica", "B", base_font_size)
+                    paciente = str(row[col_paciente]).upper()
+                    
+                    # Posicionamos cerca del borde superior (1mm de margen)
+                    pdf.set_y(1)
+                    # multi_cell permite que si el nombre es largo, baje solo
+                    pdf.multi_cell(0, 5, paciente, align='C')
+                    
+                    # --- ARTICULO (Debajo, más pequeño) ---
+                    pdf.set_font("Helvetica", "", base_font_size * 0.8)
+                    articulo = str(row[col_articulo])
+                    
+                    # Espacio después del nombre (ajustable)
+                    pdf.set_y(pdf.get_y() + 1)
+                    pdf.multi_cell(0, 4, articulo, align='C')
+
+                pdf_output = pdf.output(dest='S')
+                st.download_button(
+                    label="📥 Descargar PDF",
+                    data=bytes(pdf_output),
+                    file_name="etiquetas_50x20.pdf",
+                    mime="application/pdf"
+                )
+            else:
+                st.warning("Selecciona al menos un registro.")
+    else:
+        st.error(f"Faltan columnas. Asegúrate de que el Excel tenga: '{col_paciente}' y '{col_articulo}'")

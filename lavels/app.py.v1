@@ -1,0 +1,80 @@
+import streamlit as st
+import pandas as pd
+from fpdf import FPDF
+
+st.set_page_config(page_title="Impresor de Etiquetas", layout="wide")
+
+st.title("🏷️ Generador de Etiquetas - Pacientes")
+
+# 1. Configuración de la etiqueta en la barra lateral
+with st.sidebar:
+    st.header("Configuración de Diseño")
+    width = st.number_input("Ancho del rollo (mm)", value=50)
+    height = st.number_input("Alto de etiqueta (mm)", value=30)
+    base_font_size = st.slider("Tamaño fuente (Paciente)", 10, 30, 16)
+    st.info("El artículo se imprimirá un 30% más pequeño.")
+
+# 2. Carga de datos
+uploaded_file = st.file_uploader("Carga tu archivo Excel", type=["xlsx"])
+
+if uploaded_file:
+    # Leer el excel
+    df = pd.read_excel(uploaded_file)
+    
+    # Columnas esperadas en minúsculas
+    col_nombre = "paciente"
+    col_articulo = "articulo"
+    
+    if col_nombre in df.columns and col_articulo in df.columns:
+        
+        # Añadir columna de selección marcada por defecto si no existe
+        if 'Imprimir' not in df.columns:
+            df.insert(0, "Imprimir", True)
+
+        st.subheader("Selección de registros")
+        
+        # Editor de datos: permite marcar/desmarcar todos desde el encabezado
+        edited_df = st.data_editor(
+            df, 
+            hide_index=True, 
+            column_config={
+                "Imprimir": st.column_config.CheckboxColumn("¿Imprimir?", default=True)
+            },
+            use_container_width=True
+        )
+
+        if st.button("Generar PDF para Impresión", type="primary"):
+            to_print = edited_df[edited_df["Imprimir"] == True]
+            
+            if not to_print.empty:
+                # Crear PDF con tamaño personalizado
+                pdf = FPDF(unit="mm", format=[width, height])
+                pdf.set_auto_page_break(auto=False, margin=2)
+
+                for _, row in to_print.iterrows():
+                    pdf.add_page()
+                    
+                    # --- LINEA 1: Nombre Paciente (Negrita y Grande) ---
+                    pdf.set_font("Helvetica", "B", base_font_size)
+                    # Forzamos a string por si hay valores nulos
+                    nombre = str(row[col_nombre])
+                    pdf.cell(0, (height * 0.4), nombre, ln=True, align='C')
+                    
+                    # --- LINEA 2: Articulo (Normal y más pequeño) ---
+                    pdf.set_font("Helvetica", "", base_font_size * 0.7)
+                    articulo = str(row[col_articulo])
+                    # Multi_cell por si el nombre del artículo es largo
+                    pdf.multi_cell(0, 5, articulo, align='C')
+
+                # Preparar descarga
+                pdf_output = pdf.output(dest='S')
+                st.download_button(
+                    label="📥 Descargar PDF listo para imprimir",
+                    data=bytes(pdf_output),
+                    file_name="etiquetas_pacientes.pdf",
+                    mime="application/pdf"
+                )
+            else:
+                st.warning("No hay registros seleccionados.")
+    else:
+        st.error(f"El Excel debe tener exactamente las columnas: '{col_nombre}' y '{col_articulo}'")

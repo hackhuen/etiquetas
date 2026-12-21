@@ -1,0 +1,102 @@
+import streamlit as st
+import pandas as pd
+from fpdf import FPDF
+
+st.set_page_config(page_title="Impresor de Etiquetas", layout="wide")
+
+st.title("🏷️ Generador de Etiquetas - Pacientes")
+
+# --- Lógica de Selección Masiva ---
+if 'data' not in st.session_state:
+    st.session_state.data = None
+
+def change_all_status(status):
+    if st.session_state.data is not None:
+        st.session_state.data["Imprimir"] = status
+
+# --- 1. Configuración en la barra lateral ---
+with st.sidebar:
+    st.header("Configuración de Diseño")
+    width = st.number_input("Ancho del rollo (mm)", value=50)
+    height = st.number_input("Alto de etiqueta (mm)", value=30)
+    base_font_size = st.slider("Tamaño fuente (Paciente)", 10, 30, 16)
+    st.divider()
+    st.info("Configura el tamaño según tu rollo térmico.")
+
+# --- 2. Carga de datos ---
+uploaded_file = st.file_uploader("Carga tu archivo Excel", type=["xlsx"])
+
+if uploaded_file:
+    # Solo leemos el archivo la primera vez o si cambia
+    if st.session_state.data is None:
+        df = pd.read_excel(uploaded_file)
+        # Normalizar nombres de columnas para evitar errores de espacios/mayúsculas
+        df.columns = df.columns.str.lower().str.strip()
+        
+        if "imprimir" not in df.columns:
+            df.insert(0, "imprimir", True)
+        
+        # Guardar en el estado de la sesión
+        st.session_state.data = df
+
+    # Verificación de columnas
+    if "paciente" in st.session_state.data.columns and "articulo" in st.session_state.data.columns:
+        
+        # Botones de selección masiva
+        col_btn1, col_btn2, _ = st.columns([1, 1, 4])
+        with col_btn1:
+            if st.button("✅ Seleccionar Todos"):
+                st.session_state.data["imprimir"] = True
+                st.rerun()
+        with col_btn2:
+            if st.button("❌ Deseleccionar Todos"):
+                st.session_state.data["imprimir"] = False
+                st.rerun()
+
+        st.subheader("Registros a imprimir")
+        
+        # Editor de datos vinculado al estado de sesión
+        edited_df = st.data_editor(
+            st.session_state.data,
+            hide_index=True,
+            column_config={
+                "imprimir": st.column_config.CheckboxColumn("¿Imprimir?", default=True)
+            },
+            use_container_width=True,
+            key="editor" # Clave para que Streamlit detecte cambios
+        )
+        
+        # Sincronizar cambios manuales del editor con el estado de sesión
+        st.session_state.data = edited_df
+
+        if st.button("🚀 Generar PDF para Impresión", type="primary"):
+            to_print = st.session_state.data[st.session_state.data["imprimir"] == True]
+            
+            if not to_print.empty:
+                pdf = FPDF(unit="mm", format=[width, height])
+                pdf.set_auto_page_break(auto=False, margin=2)
+
+                for _, row in to_print.iterrows():
+                    pdf.add_page()
+                    # Línea 1: Paciente
+                    pdf.set_font("Helvetica", "B", base_font_size)
+                    pdf.cell(0, (height * 0.4), str(row["paciente"]), ln=True, align='C')
+                    
+                    # Línea 2: Artículo
+                    pdf.set_font("Helvetica", "", base_font_size * 0.7)
+                    pdf.multi_cell(0, 5, str(row["articulo"]), align='C')
+
+                pdf_output = pdf.output(dest='S')
+                st.download_button(
+                    label="📥 Descargar PDF listo",
+                    data=bytes(pdf_output),
+                    file_name="etiquetas.pdf",
+                    mime="application/pdf"
+                )
+            else:
+                st.warning("No hay registros seleccionados.")
+    else:
+        st.error("El Excel debe tener las columnas: 'nombre paciente' y 'articulo'")
+else:
+    # Si se quita el archivo, limpiamos el estado
+    st.session_state.data = None
